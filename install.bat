@@ -9,7 +9,23 @@ if not exist "%APP%" goto nofile
 if /i not "%PROCESSOR_ARCHITECTURE%"=="AMD64" if /i not "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto oldpc
 set "BUILD=0"
 for /f "tokens=1,3" %%a in ('%SystemRoot%\System32\reg.exe query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v CurrentBuildNumber') do if "%%a"=="CurrentBuildNumber" set "BUILD=%%b"
-if %BUILD% LSS 22000 goto oldpc
+if %BUILD% LSS 10240 goto oldpc
+if %BUILD% GEQ 22000 goto install
+
+echo May nay dung Windows 10. Smooth lam cho Windows 11 va chua duoc thu tren Windows 10:
+echo giao dien co the khac va vai chuc nang co the loi.
+echo Muon thu truoc ma khong cai: smooth.exe --try
+echo Neu mat taskbar: smooth.exe --restore
+echo.
+set "ANSWER="
+set /p "ANSWER=Van cai tiep? (C = co, phim khac = khong): "
+if /i "%ANSWER%"=="C" goto install
+echo Da huy, chua cai gi.
+echo.
+pause
+exit /b 2
+
+:install
 
 echo Dang cai dat...
 start "" /wait "%APP%" --install
@@ -27,7 +43,7 @@ exit /b 0
 echo Khong thay smooth.exe canh file nay. Hay tai lai ca repo.
 goto bad
 :oldpc
-echo Can Windows 11 ban 64-bit (x64).
+echo Can Windows 11 (hoac Windows 10) ban 64-bit (x64).
 goto bad
 :failed
 echo Cai dat khong thanh cong. Neu Smooth dang chay, hay tat no roi thu lai.
