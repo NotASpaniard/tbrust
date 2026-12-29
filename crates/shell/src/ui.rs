@@ -404,7 +404,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
-        Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Dot(col) => p.fill(r, r.w.min(r.h) / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

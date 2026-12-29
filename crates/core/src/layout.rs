@@ -53,6 +53,14 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     out
 }
 
+/// `who` goes before `before`, or to the end.
+pub fn reorder<K: Copy + PartialEq>(order: &[K], who: K, before: Option<K>) -> Vec<K> {
+    let mut out: Vec<K> = order.iter().copied().filter(|k| *k != who).collect();
+    let at = before.and_then(|b| out.iter().position(|k| *k == b)).unwrap_or(out.len());
+    out.insert(at, who);
+    out
+}
+
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -115,6 +123,12 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_goes_before_another_or_to_the_end() {
+        assert_eq!(reorder(&[1, 2, 3, 4], 4, Some(2)), [1, 4, 2, 3]);
+        assert_eq!(reorder(&[1, 2, 3, 4], 1, Some(3)), [2, 1, 3, 4]);
+        assert_eq!(reorder(&[1, 2, 3, 4], 2, None), [1, 3, 4, 2]);
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

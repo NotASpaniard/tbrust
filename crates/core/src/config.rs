@@ -15,7 +15,10 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(
+    /// Where the bar is. At a side it stands upright.
+    Edge { Bottom, Top, Left, Right }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -129,6 +132,26 @@ impl Island {
     }
 }
 
+impl Edge {
+    /// The islands stand one above the other.
+    pub fn upright(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+    /// At the end of its axis: the bottom or the right of the screen.
+    pub fn far(self) -> bool {
+        matches!(self, Edge::Bottom | Edge::Right)
+    }
+    /// The direction from the edge into the screen.
+    pub fn inward(self) -> (f32, f32) {
+        match self {
+            Edge::Bottom => (0.0, -1.0),
+            Edge::Top => (0.0, 1.0),
+            Edge::Left => (1.0, 0.0),
+            Edge::Right => (-1.0, 0.0),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -209,6 +232,10 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Do panels open beside the bar? An upright one is too narrow to grow into them.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.edge.upright()
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -480,6 +507,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_bar_can_stand_at_a_side() {
+        let c = Config::parse("[bar]\nedge = \"left\"");
+        assert_eq!(c.bar.edge, Edge::Left);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()).bar.edge, Edge::Left);
+        assert_eq!(Config::parse("[bar]\nedge = \"middle\"").bar.edge, Edge::Bottom);
+        for e in Edge::ALL.iter().copied() {
+            assert_eq!(Bar { edge: e, ..Default::default() }.floats(), e.upright());
+        }
+        assert!(Bar { floating_panels: true, ..Default::default() }.floats());
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

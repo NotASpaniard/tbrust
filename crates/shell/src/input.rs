@@ -1,6 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::layout::{movable, widget};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -11,12 +12,24 @@ use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
+use smooth_core::layout::{drop_index, move_item, reorder};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+/// The order after island `i` was dragged in front of `next`, or behind all others. On an upright bar that is behind all
+/// widgets: it stays among them, for the day the bar lies down again.
+fn dragged_order(was: &[Island], i: Island, next: Option<Island>, upright: bool) -> Vec<Island> {
+    if !upright || next.is_some() {
+        return reorder(was, i, next);
+    }
+    match was.iter().rposition(|o| *o != i && widget(*o)) {
+        Some(last) => reorder(was, i, was[last + 1..].iter().copied().find(|o| *o != i)),
+        None => was.to_vec(),
+    }
+}
 
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
@@ -93,8 +106,9 @@ impl App {
         if !self.at_edge(&self.screens[n]) {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
-        self.screens[n].touched(&self.st, self.motion, x);
+        let s = &self.screens[n];
+        let along = s.along(&self.st, s.desktop_point(self.last.0, self.last.1));
+        self.screens[n].touched(&self.st, self.motion, along);
         self.after(Tick::Reveal, 30);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
@@ -110,6 +124,7 @@ impl App {
         }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
+        let along = self.screens[n].along(&self.st, (x, y));
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
@@ -136,16 +151,16 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
+                        self.drag_app(n, along);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && movable(&self.st, *i) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        self.drag_island(n, i, along);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -171,10 +186,10 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App(..) => self.drag_app(n, along),
             Grab::Island(i) => {
                 let i = *i;
-                self.drag_island(n, i, x);
+                self.drag_island(n, i, along);
             }
             Grab::Window => {}
         }
@@ -228,8 +243,8 @@ impl App {
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
-            if let (true, Some((x, _))) = (over_apps, at) {
-                self.screens[n].lens_to(x);
+            if let (true, Some(at)) = (over_apps, at) {
+                self.screens[n].lens_to(&self.st, at);
             }
             return;
         }
@@ -242,7 +257,7 @@ impl App {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(&self.st, None, self.motion);
                 }
             }
         }
@@ -252,7 +267,7 @@ impl App {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
+                self.screens[n].magnify(&self.st, at, self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -560,19 +575,22 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
+    /// `at` is the place of the pointer along the bar, here and below.
+    fn drag_app(&mut self, n: usize, at: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
         let scale = self.screens[n].scale;
+        let upright = self.st.cfg.bar.edge.upright();
+        let start = |r: smooth_core::Rect| if upright { r.y } else { r.x };
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
+            s.page.carry(&id, at - start(s.rect), upright, scale)
         });
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
+        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, start(s.rect) + if upright { p.r.cy() } else { p.r.cx() }))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
+        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, at);
         if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
             if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
@@ -589,15 +607,15 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+    fn drag_island(&mut self, n: usize, i: Island, at: f32) {
+        self.shown.held = Some((i, at));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
+        let s = &self.screens[n];
+        let place = |b: &(Island, crate::surface::Surface)| s.along(&self.st, b.1.rect.center_point());
+        // The first island behind the pointer comes after it. On an upright bar that is for widgets only.
+        let upright = self.st.cfg.bar.edge.upright();
+        let next = s.bar.iter().filter(|b| b.0 != i && (!upright || widget(b.0)) && place(b) > at).min_by(|a, b| place(a).total_cmp(&place(b))).map(|b| b.0);
+        let order = dragged_order(&self.st.cfg.bar.order, i, next, upright);
         if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
         }
@@ -1325,6 +1343,15 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_widget_of_an_upright_bar_stays_among_the_widgets() {
+        use Island::*;
+        let one = [Cpu, Status, Pill, Apps, ShowDesktop];
+        assert_eq!(dragged_order(&one, Cpu, None, true), one);
+        assert_eq!(dragged_order(&one, Cpu, None, false), [Status, Pill, Apps, ShowDesktop, Cpu]);
+        assert_eq!(dragged_order(&[Cpu, Status, Memory, Pill, Apps, ShowDesktop], Cpu, None, true), [Status, Memory, Cpu, Pill, Apps, ShowDesktop]);
+        assert_eq!(dragged_order(&[Cpu, Memory, Pill], Memory, Some(Cpu), true), [Memory, Cpu, Pill]);
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {

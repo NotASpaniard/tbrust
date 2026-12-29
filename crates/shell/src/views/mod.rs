@@ -5,6 +5,7 @@ pub mod home;
 pub mod menu;
 pub mod quick;
 pub mod settings;
+pub mod side;
 pub mod start;
 pub mod switcher;
 pub mod update;
@@ -14,6 +15,7 @@ pub mod widgets;
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
+use smooth_core::Rect;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -185,9 +187,9 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+pub fn radius(w: &What, r: Rect) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) => (r.w.min(r.h) / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,

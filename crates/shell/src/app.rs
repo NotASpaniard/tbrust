@@ -1556,12 +1556,12 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then(|| depth_from(self.st.cfg.bar.edge, (s.m.x, s.m.y, s.m.w, s.m.h), (x, y)))
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| s.along(&self.st, s.desktop_point(x, y)))
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
@@ -1629,13 +1629,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.cfg.bar.floats() => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floats() || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2237,6 +2237,15 @@ impl App {
     }
 }
 
+/// How far a point is from one edge of a monitor (`x, y, w, h`).
+fn depth_from(edge: Edge, m: (i32, i32, i32, i32), at: (i32, i32)) -> i32 {
+    match edge {
+        Edge::Bottom => m.1 + m.3 - at.1,
+        Edge::Top => at.1 - m.1,
+        Edge::Left => at.0 - m.0,
+        Edge::Right => m.0 + m.2 - at.0,
+    }
+}
 /// Whether Smooth should step aside for a game.
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
@@ -2282,6 +2291,12 @@ mod tests {
         // Disabling the setting exits game mode immediately even while native Start is open.
         assert!(!step_aside_game(false, true, true, true, false));
         assert!(!step_aside_game(false, true, true, false, true));
+    }
+    #[test]
+    fn the_pointer_is_measured_from_the_edge_of_the_bar() {
+        let m = (1920, 0, 1920, 1080);
+        assert_eq!([(Edge::Left, (1920, 500)), (Edge::Right, (3839, 500)), (Edge::Top, (2000, 0)), (Edge::Bottom, (2000, 1079))].map(|(e, at)| depth_from(e, m, at)), [0, 1, 0, 1]);
+        assert_eq!(depth_from(Edge::Left, m, (2020, 0)), 100);
     }
     #[test]
     fn stale_levels_after_pause_are_ignored() {

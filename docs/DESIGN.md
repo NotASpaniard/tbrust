@@ -38,6 +38,17 @@ Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
 
+## At a side
+
+At the left or right the bar stands upright. `Edge` in `core/config.rs` says which way is along the bar, and which leads into the screen; layout,
+movement and pointer ask it instead of assuming a lying bar. The islands are 40 units wide, too narrow for words, so `views/side.rs` draws them
+with icons, rings and short numbers. Two things differ from a lying bar:
+
+- The order is that of the Windows taskbar at a side: apps, widgets, pill, tray, status, and the button for the desktop in the corner. Only the widgets
+  keep the order of the settings among themselves, and only they can be dragged.
+- Panels always float beside the bar, as there is no island wide enough to grow into one. The pill with a notification, a code or a screenshot is
+  the exception: it spreads into the screen and looks as it does on a lying bar.
+
 ## Glass
 
 A `Glass` is a backdrop, a tint, a rim, a shadow and content. All of them are tied by expressions to **five numbers in one property
@@ -167,7 +178,7 @@ goes, and a screenshot that nobody took flies back into the pill.
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
-The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+The bar reserves its strip as an ordinary app bar, so maximised windows leave room for it. A bar that hides by itself reserves nothing.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
